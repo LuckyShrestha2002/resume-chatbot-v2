@@ -11,13 +11,23 @@ def normalize_text(text: str) -> str:
     
     # Common PDF ligatures using unicode points
     ligatures = {
-        "\ufb00": "ff", # ﬀ
-        "\ufb01": "fi", # ﬁ
-        "\ufb02": "fl", # ﬂ
-        "\ufb03": "ffi",# ﬃ
-        "\ufb04": "ffl",# ﬄ
-        "\ufb05": "ft", # ﬅ
-        "\ufb06": "st", # ﬆ
+        "\ufb00": "ff",
+        "\ufb01": "fi",
+        "\ufb02": "fl",
+        "\ufb03": "ffi",
+        "\ufb04": "ffl",
+        "ﬀ": "ff",
+        "ﬁ": "fi",
+        "ﬂ": "fl",
+        "ﬃ": "ffi",
+        "ﬄ": "ffl",
+        "\u00de": "Th", # Þ (sometimes used for Th)
+        "\u2013": "-",  # en dash
+        "\u2014": "-",  # em dash
+        "\u2018": "'",  # left single quote
+        "\u2019": "'",  # right single quote
+        "\u201c": '"',  # left double quote
+        "\u201d": '"',  # right double quote
     }
     
     for ligature, replacement in ligatures.items():
@@ -26,15 +36,13 @@ def normalize_text(text: str) -> str:
     return text.strip()
 
 
+from pdfminer.high_level import extract_text as pdfminer_extract_text
+
 def extract_text_from_pdf(file_bytes: bytes) -> str:
-    """Extract all text content from a PDF file."""
-    reader = PyPDF2.PdfReader(io.BytesIO(file_bytes))
-    text_parts = []
-    for page in reader.pages:
-        text = page.extract_text()
-        if text:
-            text_parts.append(normalize_text(text))
-    return "\n\n".join(text_parts)
+    """Extract all text content from a PDF file using pdfminer."""
+    # Use pdfminer for better ligature handling and structure
+    text = pdfminer_extract_text(io.BytesIO(file_bytes))
+    return normalize_text(text)
 
 
 def parse_resume_sections(raw_text: str) -> dict:
@@ -89,11 +97,13 @@ def parse_resume_sections(raw_text: str) -> dict:
 
 
 def get_resume_context(raw_text: str, sections: Optional[dict] = None) -> str:
-    """Build a formatted context string from resume data for LLM consumption."""
+    """Build a structured context string for the LLM. Keep casing and structure."""
     if sections:
-        context_parts = []
+        parts = []
         for section_name, content in sections.items():
-            readable_name = section_name.replace("_", " ").title()
-            context_parts.append(f"## {readable_name}\n{content}")
-        return "\n\n".join(context_parts)
+            if content:
+                # Use a clear header for each section
+                parts.append(f"--- {section_name.replace('_', ' ').upper()} ---")
+                parts.append(content)
+        return "\n\n".join(parts)
     return raw_text

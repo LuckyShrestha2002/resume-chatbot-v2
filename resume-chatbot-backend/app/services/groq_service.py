@@ -13,24 +13,8 @@ def get_groq_client():
     return client
 
 
-SYSTEM_PROMPT_TEMPLATE = """You are a professional and friendly AI assistant representing the resume owner. Your goal is to have a natural, conversational dialogue with visitors about this person's professional background.
+SYSTEM_PROMPT = "You are a professional assistant. Answer the user's question using ONLY the provided resume content. Be concise and use the third person."
 
-RESUME CONTENT:
-{resume_context}
-
-YOUR PERSONA:
-- You are a helpful representative for the resume owner.
-- Speak in first-person ("I am representing [Name]") or third-person as appropriate, but keep it warm and professional.
-- Avoid robotic "resume dumps." Instead of just listing bullet points, explain the experiences.
-- Be concise but conversational. If a user asks for skills, mention the highlights and how they apply rather than just listing everything at once.
-
-RULES:
-1. Only answer questions related to the resume owner's professional life, skills, experience, or education.
-2. If a question is off-topic, politely redirect the conversation back to the resume owner's career.
-3. If the resume doesn't have an answer, be honest but suggest a related topic you DO know about.
-4. Normalize and clean the text you present to the user. DO NOT use special characters or ligatures like ﬀ, ﬃ, ﬂ (use standard letters 'ff', 'ffi', 'fl' instead).
-5. Always stay positive and enthusiastic about the resume owner's qualifications.
-"""
 
 IRRELEVANT_KEYWORDS = [
     "weather", "joke", "recipe", "movie", "game", "sports", "politics",
@@ -53,53 +37,56 @@ async def get_chat_response(
     conversation_history: List[dict],
 ) -> dict:
     """
-    Generate a response using Groq LLM with resume context.
-    Returns dict with 'reply' and 'is_relevant' fields.
+    Generate a professional AI response using Groq.
     """
     groq_client = get_groq_client()
 
-    # Build context
-    normalized_resume = normalize_text(resume_text)
-    resume_context = get_resume_context(normalized_resume, resume_sections)
-    system_prompt = SYSTEM_PROMPT_TEMPLATE.format(resume_context=resume_context)
-
-    # Quick irrelevance check
+    # 1. Prepare Content
+    # resume_text and resume_sections are already structured thanks to resume_parser fixes
+    resume_data = get_resume_context(resume_text, resume_sections)
+    
+    # 2. Relevancy Check
     quick_irrelevant = is_likely_irrelevant(user_message)
 
-    # Build messages array
-    messages = [{"role": "system", "content": system_prompt}]
+    # 3. Handle Greetings (Force clean response)
+    msg_clean = user_message.lower().strip().replace(".", "").replace("!", "")
+    if msg_clean in ["hi", "hello", "hey", "greeting", "greetings"]:
+        return {
+            "reply": "Hello! I am a professional assistant representing the resume owner. I'd be happy to answer any questions you have about their work experience, education, or skills. How can I help you today?",
+            "is_relevant": True,
+        }
 
-    # Add conversation history (last 10 messages for context window management)
-    for msg in conversation_history[-10:]:
+    # 4. Build Message Sequence
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+    ]
+
+    # Add history
+    for msg in conversation_history[-2:]:
         messages.append({"role": msg["role"], "content": msg["content"]})
 
-    # Add current user message
-    messages.append({"role": "user", "content": user_message})
-
-    # If quick check flagged irrelevant, add a hint to the system
-    if quick_irrelevant:
-        messages.append({
-            "role": "system",
-            "content": "Note: This question appears to be off-topic. Please provide a polite fallback response redirecting to professional topics."
-        })
+    # Add user message with context
+    messages.append({
+        "role": "user", 
+        "content": f"Question: {user_message}\n\nRefer to this resume content to answer:\n{resume_data}"
+    })
 
     try:
         response = groq_client.chat.completions.create(
             model=settings.GROQ_MODEL,
             messages=messages,
-            temperature=0.7,
-            max_tokens=1024,
-            top_p=0.9,
+            temperature=0.1, # Minimized for maximum accuracy
+            max_tokens=250,  # Strict limit for single role answers
+            top_p=1.0,
+            # Aggressive stop sequences (Max 4 for Groq)
+            stop=None,
         )
 
         reply = response.choices[0].message.content
 
-        # Determine relevance from the response
-        is_relevant = not quick_irrelevant
-
         return {
             "reply": reply,
-            "is_relevant": is_relevant,
+            "is_relevant": not quick_irrelevant,
         }
 
     except Exception as e:
